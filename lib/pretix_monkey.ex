@@ -1,6 +1,6 @@
 defmodule PretixMonkey do
   @moduledoc """
-  A client for the Pretix REST API that fetches all invoices and exports them to CSV.
+  A client for the Pretix REST API that fetches all invoices (or paid orders) and exports them to CSV.
 
   Usage:
     pretix_monkey [options]
@@ -15,6 +15,8 @@ defmodule PretixMonkey do
     -B, --belegnr          BelegNr prefix (defaults to "Pretix")
     -V, --verrechnungskonto Account number (defaults to "9000")
     -K, --kontenrahmen     Chart of accounts, "skr03" or "skr04" (defaults to "skr04")
+    -S, --source           "invoices", "orders" or "auto" (defaults to "auto": invoices,
+                           or paid orders if the event has no invoices)
 
   Environment:
     PRETIX_ORGANIZER      Alternative to --organizer
@@ -36,67 +38,48 @@ defmodule PretixMonkey do
   @default_verrechnungskonto "9000"
 
   def get_all_invoices(api_base_url, token) do
-    invoices_url = "#{api_base_url}/invoices/"
-    fetch_all_invoices(invoices_url, token)
-  end
-
-  defp fetch_all_invoices(url, token, accumulated_invoices \\ []) do
-    headers = [{"Authorization", "Token #{token}"}]
-
-    case Req.get(url, headers: headers) do
-      {:ok, response} when response.status == 200 ->
-        body = response.body
-        results = body["results"]
-        next_page = body["next"]
-
-        new_accumulated_invoices = accumulated_invoices ++ results
-
-        if next_page do
-          fetch_all_invoices(next_page, token, new_accumulated_invoices)
-        else
-          new_accumulated_invoices
-        end
-
-      {:ok, response} ->
-        IO.puts("Failed to fetch invoices: HTTP #{response.status}")
-        accumulated_invoices
-
-      {:error, reason} ->
-        IO.puts("HTTP error: #{reason}")
-        accumulated_invoices
-    end
+    fetch_all("#{api_base_url}/invoices/", token, "invoices")
   end
 
   def get_all_items(api_base_url, token) do
-    items_url = "#{api_base_url}/items/"
-    fetch_all_items(items_url, token)
+    fetch_all("#{api_base_url}/items/", token, "items")
   end
 
-  defp fetch_all_items(url, token, accumulated_items \\ []) do
+  def get_all_orders(api_base_url, token) do
+    fetch_all("#{api_base_url}/orders/", token, "orders")
+  end
+
+  # Follows the API's pagination ("next") and returns all results of a list endpoint.
+  defp fetch_all(url, token, label, accumulated \\ []) do
     headers = [{"Authorization", "Token #{token}"}]
 
     case Req.get(url, headers: headers) do
       {:ok, response} when response.status == 200 ->
         body = response.body
-        results = body["results"]
-        next_page = body["next"]
+        accumulated = accumulated ++ body["results"]
 
-        new_accumulated_items = accumulated_items ++ results
-
-        if next_page do
-          fetch_all_items(next_page, token, new_accumulated_items)
+        if next_page = body["next"] do
+          fetch_all(next_page, token, label, accumulated)
         else
-          new_accumulated_items
+          accumulated
         end
 
       {:ok, response} ->
-        IO.puts("Failed to fetch items: HTTP #{response.status}")
-        accumulated_items
+        IO.puts(:stderr, "Failed to fetch #{label}: HTTP #{response.status}")
+        accumulated
 
       {:error, reason} ->
-        IO.puts("HTTP error: #{reason}")
-        accumulated_items
+        IO.puts(:stderr, "HTTP error: #{Exception.message(reason)}")
+        accumulated
     end
+  end
+
+  # Picks the German text of a localized Pretix string (e.g. %{"de-informal" => "Standard"}).
+  defp localized(nil), do: nil
+  defp localized(text) when is_binary(text), do: text
+
+  defp localized(text) when is_map(text) do
+    text["de-informal"] || text["de"] || text |> Map.values() |> List.first()
   end
 
   defp format_amount(amount) when is_binary(amount) do
@@ -150,9 +133,7 @@ defmodule PretixMonkey do
           item_id ->
             item = Map.get(items_map, item_id)
 
-            if item,
-              do: item["name"]["de-informal"] || line["description"],
-              else: line["description"]
+            (item && localized(item["name"])) || line["description"]
         end
 
       [
@@ -171,6 +152,85 @@ defmodule PretixMonkey do
       ]
     end)
   end
+
+  @fee_types %{
+    "payment" => "Zahlungsgebühr",
+    "shipping" => "Versandkosten",
+    "service" => "Servicegebühr",
+    "cancellation" => "Stornogebühr",
+    "insurance" => "Versicherung",
+    "late" => "Verspätungsgebühr",
+    "giftcard" => "Geschenkgutschein"
+  }
+
+  # Only paid orders are booked; test mode orders are skipped.
+  defp bookable_order?(order), do: order["status"] == "p" and not order["testmode"]
+
+  defp convert_order_to_csv_lines(
+         order,
+         items_map,
+         kostenstelle1,
+         kostenstelle2,
+         belegnr,
+         verrechnungskonto,
+         kontenrahmen
+       ) do
+    beleg = "#{belegnr}-#{order["code"]}"
+
+    date =
+      (order["payment_date"] || String.slice(order["datetime"], 0, 10))
+      |> Date.from_iso8601!()
+      |> Calendar.strftime("%d.%m.%Y")
+
+    positions =
+      order["positions"]
+      |> Enum.reject(& &1["canceled"])
+      |> Enum.map(fn position ->
+        {position["price"], position["tax_rate"], position_text(position, items_map)}
+      end)
+
+    fees =
+      order["fees"]
+      |> Enum.reject(& &1["canceled"])
+      |> Enum.map(fn fee ->
+        text =
+          fee["description"] |> blank_to_nil() || Map.get(@fee_types, fee["fee_type"], "Gebühr")
+
+        {fee["value"], fee["tax_rate"], text}
+      end)
+
+    (positions ++ fees)
+    |> Enum.reject(fn {amount, _, _} -> elem(Float.parse(amount), 0) == 0.0 end)
+    |> Enum.map(fn {amount, tax_rate, text} ->
+      [
+        date,
+        beleg,
+        "",
+        format_amount(amount),
+        "EUR",
+        text,
+        verrechnungskonto,
+        get_konto_haben(tax_rate, kontenrahmen),
+        get_steuersatz(tax_rate),
+        kostenstelle1,
+        kostenstelle2,
+        "Bestellung #{order["code"]}"
+      ]
+    end)
+  end
+
+  defp position_text(position, items_map) do
+    item = Map.get(items_map, position["item"], %{})
+    name = localized(item["name"]) || "Artikel #{position["item"]}"
+
+    variation =
+      Enum.find(item["variations"] || [], &(&1["id"] == position["variation"]))
+
+    if variation, do: "#{name} – #{localized(variation["value"])}", else: name
+  end
+
+  defp blank_to_nil(nil), do: nil
+  defp blank_to_nil(text), do: if(String.trim(text) == "", do: nil, else: text)
 
   defp write_csv(data, output_file) do
     header = [
@@ -215,7 +275,8 @@ defmodule PretixMonkey do
           ks2: :string,
           belegnr: :string,
           verrechnungskonto: :string,
-          kontenrahmen: :string
+          kontenrahmen: :string,
+          source: :string
         ],
         aliases: [
           o: :output,
@@ -226,7 +287,8 @@ defmodule PretixMonkey do
           "2": :ks2,
           B: :belegnr,
           V: :verrechnungskonto,
-          K: :kontenrahmen
+          K: :kontenrahmen,
+          S: :source
         ]
       )
 
@@ -252,22 +314,66 @@ defmodule PretixMonkey do
 
     # Validate kontenrahmen
     if String.downcase(kontenrahmen) not in ["skr03", "skr04"] do
-      IO.puts("Error: Kontenrahmen must be either 'skr03' or 'skr04'")
+      IO.puts(:stderr, "Error: Kontenrahmen must be either 'skr03' or 'skr04'")
       System.halt(1)
     end
 
-    get_all_invoices(api_base_url, token)
-    |> Enum.flat_map(
-      &convert_invoice_to_csv_lines(
-        &1,
-        items_map,
-        kostenstelle1,
-        kostenstelle2,
-        belegnr,
-        verrechnungskonto,
-        kontenrahmen
-      )
-    )
+    source = opts[:source] || "auto"
+
+    if source not in ["auto", "invoices", "orders"] do
+      IO.puts(:stderr, "Error: Source must be 'auto', 'invoices' or 'orders'")
+      System.halt(1)
+    end
+
+    invoices = if source == "orders", do: [], else: get_all_invoices(api_base_url, token)
+
+    use_orders =
+      case source do
+        "orders" ->
+          true
+
+        "invoices" ->
+          false
+
+        "auto" when invoices == [] ->
+          IO.puts(:stderr, "No invoices found for this event, exporting paid orders instead.")
+          true
+
+        "auto" ->
+          false
+      end
+
+    lines =
+      if use_orders do
+        get_all_orders(api_base_url, token)
+        |> Enum.filter(&bookable_order?/1)
+        |> Enum.flat_map(
+          &convert_order_to_csv_lines(
+            &1,
+            items_map,
+            kostenstelle1,
+            kostenstelle2,
+            belegnr,
+            verrechnungskonto,
+            kontenrahmen
+          )
+        )
+      else
+        Enum.flat_map(
+          invoices,
+          &convert_invoice_to_csv_lines(
+            &1,
+            items_map,
+            kostenstelle1,
+            kostenstelle2,
+            belegnr,
+            verrechnungskonto,
+            kontenrahmen
+          )
+        )
+      end
+
+    lines
     |> write_csv(opts[:output])
   end
 end

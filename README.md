@@ -42,6 +42,8 @@ Für alle anderen Optionen können Standardwerte verwendet werden. In der Regel 
     -B, --belegnr          BelegNr prefix (defaults to "Pretix")
     -V, --verrechnungskonto Account number (defaults to "9000")
     -K, --kontenrahmen     Chart of accounts, "skr03" or "skr04" (defaults to "skr04")
+    -S, --source           "invoices", "orders" or "auto" (defaults to "auto": invoices,
+                           or paid orders if the event has no invoices)
 
   Environment:
     PRETIX_ORGANIZER      Alternative to --organizer
@@ -49,6 +51,10 @@ Für alle anderen Optionen können Standardwerte verwendet werden. In der Regel 
     PRETIX_TOKEN         Alternative to --token
 ```
 
+
+# Rechnungen oder Bestellungen
+
+Standardmäßig werden die Rechnungen der Veranstaltung exportiert. Hat eine Veranstaltung keine Rechnungen (weil die Rechnungserzeugung in Pretix abgeschaltet ist), werden stattdessen automatisch die bezahlten Bestellungen gebucht: eine Zeile pro Position und Gebühr, Belegnummer ist der Bestellcode (z.B. `Pretix-PCBDW`), Datum ist das Zahlungsdatum. Stornierte Positionen, Bestellungen im Testmodus und Positionen mit 0 € werden übersprungen. Mit `--source invoices` oder `--source orders` lässt sich die Quelle fest vorgeben.
 
 # Ergebnis
 
