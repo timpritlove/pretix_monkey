@@ -5,7 +5,7 @@ defmodule PretixMonkey.MixProject do
     [
       app: :pretix_monkey,
       version: "0.1.0",
-      elixir: "~> 1.12",
+      elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       escript: [main_module: PretixMonkey]
@@ -22,10 +22,9 @@ defmodule PretixMonkey.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:req, "~> 0.5.7"},
-      {:jason, "~> 1.4.4"},
-      {:csv, "~> 3.2.1"},
-      {:nimble_csv, "~> 1.1"}
+      {:req, "~> 0.8.0-rc.0"},
+      {:csv, "~> 3.2"},
+      {:nimble_csv, "~> 1.3"}
     ]
   end
 end

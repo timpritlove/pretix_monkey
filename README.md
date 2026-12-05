@@ -4,7 +4,7 @@ Einfaches Skript, um alle Rechnungsdaten einer Veranstaltung aus der Pretix-API 
 
 # Voraussetzungen
 
-* Elixir und Erlang müssen installiert sein.
+* Elixir 1.20 und Erlang/OTP 29 müssen installiert sein (die genauen Versionen stehen in `mise.toml`).
 * Es wird eine Pretix-Organisation und eine Veranstaltung benötigt, auf die der API-Token zugreifen kann.
 * Es wird ein API-Token für die Organisation benötigt, welches die Berechtigung für die Veranstaltung besitzt.
 * Es wird ein Verrechnungskonto benötigt, welches die Rechnungen verbuchen kann.
