@@ -94,20 +94,30 @@ defmodule PretixMonkey do
   end
 
   defp get_konto_haben(tax_rate, kontenrahmen) do
-    case tax_rate do
-      "19.00" -> @konto_haben[String.downcase(kontenrahmen)]["19"]
-      "7.00" -> @konto_haben[String.downcase(kontenrahmen)]["7"]
-      _ -> ""
+    case tax_key(tax_rate) do
+      nil -> ""
+      key -> @konto_haben[String.downcase(kontenrahmen)][key]
     end
   end
 
   defp get_steuersatz(tax_rate) do
-    case tax_rate do
-      "19.00" -> "USt19"
-      "7.00" -> "USt7"
-      _ -> ""
+    case tax_key(tax_rate) do
+      nil -> ""
+      key -> "USt#{key}"
     end
   end
+
+  # Pretix sends tax rates as decimal strings ("19.00"; since 2026.7 possibly with
+  # more decimal places), so compare numerically instead of matching the string.
+  defp tax_key(tax_rate) when is_binary(tax_rate) do
+    case Float.parse(tax_rate) do
+      {rate, _} when rate == 19.0 -> "19"
+      {rate, _} when rate == 7.0 -> "7"
+      _ -> nil
+    end
+  end
+
+  defp tax_key(_), do: nil
 
   defp convert_invoice_to_csv_lines(
          invoice,
@@ -177,10 +187,7 @@ defmodule PretixMonkey do
        ) do
     beleg = "#{belegnr}-#{order["code"]}"
 
-    date =
-      (order["payment_date"] || String.slice(order["datetime"], 0, 10))
-      |> Date.from_iso8601!()
-      |> Calendar.strftime("%d.%m.%Y")
+    date = order |> order_payment_date() |> Calendar.strftime("%d.%m.%Y")
 
     positions =
       order["positions"]
@@ -217,6 +224,21 @@ defmodule PretixMonkey do
         "Bestellung #{order["code"]}"
       ]
     end)
+  end
+
+  # The order's own payment_date is documented as "deprecated and inaccurate", so take
+  # the date of the last confirmed payment (local date in the event's time zone, as
+  # sent by Pretix) and fall back to the order's fields only if there is none.
+  defp order_payment_date(order) do
+    confirmed_payment_dates =
+      for payment <- order["payments"] || [],
+          payment["state"] == "confirmed",
+          payment["payment_date"],
+          do: String.slice(payment["payment_date"], 0, 10)
+
+    (Enum.max(confirmed_payment_dates, fn -> nil end) || order["payment_date"] ||
+       String.slice(order["datetime"], 0, 10))
+    |> Date.from_iso8601!()
   end
 
   defp position_text(position, items_map) do
