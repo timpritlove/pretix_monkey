@@ -1,0 +1,3 @@
+export PRETIX_TOKEN=p3fc34ox1na74iqd57ey38p8leqrir7nwx60tghczxq8kyrp7o0ejuldso3zb9x7
+export PRETIX_ORGANIZER=metaebene
+export PRETIX_EVENT=subscribe11

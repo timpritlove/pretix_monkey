@@ -1,0 +1,1 @@
+./pretix_monkey -S invoices -O lnp -E lnp500 -C 7 -V 8600 --ks1 LNP --ks2 LNP500 -o tmp/lnp500.csv 

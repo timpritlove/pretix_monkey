@@ -1,0 +1,1 @@
+./pretix_monkey -S orders -O lnp -E salon2 -C 7 -V 8604 --ks1 LNP --ks2 SALON2 -o tmp/salon2.csv 
