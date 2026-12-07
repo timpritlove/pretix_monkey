@@ -44,6 +44,8 @@ Für alle anderen Optionen können Standardwerte verwendet werden. In der Regel 
     -K, --kontenrahmen     Chart of accounts, "skr03" or "skr04" (defaults to "skr04")
     -S, --source           "invoices", "orders" or "auto" (defaults to "auto": invoices,
                            or paid orders if the event has no invoices)
+    -C, --storno-steuer    Tax rate (e.g. "7") for cancellation fees that have no tax in
+                           Pretix; only applies when exporting orders (default: keep as is)
 
   Environment:
     PRETIX_ORGANIZER      Alternative to --organizer
@@ -55,6 +57,8 @@ Für alle anderen Optionen können Standardwerte verwendet werden. In der Regel 
 # Rechnungen oder Bestellungen
 
 Standardmäßig werden die Rechnungen der Veranstaltung exportiert. Hat eine Veranstaltung keine Rechnungen (weil die Rechnungserzeugung in Pretix abgeschaltet ist), werden stattdessen automatisch die bezahlten Bestellungen gebucht: eine Zeile pro Position und Gebühr, Belegnummer ist der Bestellcode (z.B. `Pretix-PCBDW`), Datum ist das Zahlungsdatum. Stornierte Positionen, Bestellungen im Testmodus und Positionen mit 0 € werden übersprungen. Mit `--source invoices` oder `--source orders` lässt sich die Quelle fest vorgeben.
+
+Stornogebühren, die in Pretix ohne Steuer angelegt wurden (Einstellung „keine Steuer“ für Stornogebühren), bleiben im Export ohne Steuersatz und Gegenkonto. Mit `--storno-steuer 7` (oder `19`) werden sie beim Export aus Bestellungen stattdessen mit diesem Satz gebucht; das Programm meldet jede solche Gebühr auf der Konsole.
 
 # Ergebnis
 

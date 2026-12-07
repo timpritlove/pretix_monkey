@@ -17,6 +17,8 @@ defmodule PretixMonkey do
     -K, --kontenrahmen     Chart of accounts, "skr03" or "skr04" (defaults to "skr04")
     -S, --source           "invoices", "orders" or "auto" (defaults to "auto": invoices,
                            or paid orders if the event has no invoices)
+    -C, --storno-steuer    Tax rate (e.g. "7") for cancellation fees that have no tax in
+                           Pretix; only applies when exporting orders (default: keep as is)
 
   Environment:
     PRETIX_ORGANIZER      Alternative to --organizer
@@ -183,9 +185,11 @@ defmodule PretixMonkey do
          kostenstelle2,
          belegnr,
          verrechnungskonto,
-         kontenrahmen
+         kontenrahmen,
+         cancellation_tax_rate
        ) do
     beleg = "#{belegnr}-#{order["code"]}"
+    note = "Bestellung #{order["code"]}"
 
     date = order |> order_payment_date() |> Calendar.strftime("%d.%m.%Y")
 
@@ -193,7 +197,7 @@ defmodule PretixMonkey do
       order["positions"]
       |> Enum.reject(& &1["canceled"])
       |> Enum.map(fn position ->
-        {position["price"], position["tax_rate"], position_text(position, items_map)}
+        {position["price"], position["tax_rate"], position_text(position, items_map), note}
       end)
 
     fees =
@@ -203,12 +207,22 @@ defmodule PretixMonkey do
         text =
           fee["description"] |> blank_to_nil() || Map.get(@fee_types, fee["fee_type"], "Gebühr")
 
-        {fee["value"], fee["tax_rate"], text}
+        if cancellation_tax_rate && untaxed_cancellation_fee?(fee) do
+          IO.puts(
+            :stderr,
+            "Bestellung #{order["code"]}: Stornogebühr ohne Steuer, " <>
+              "gebucht mit #{cancellation_tax_rate} % (--storno-steuer)."
+          )
+
+          {fee["value"], cancellation_tax_rate, text, note}
+        else
+          {fee["value"], fee["tax_rate"], text, note}
+        end
       end)
 
     (positions ++ fees)
-    |> Enum.reject(fn {amount, _, _} -> elem(Float.parse(amount), 0) == 0.0 end)
-    |> Enum.map(fn {amount, tax_rate, text} ->
+    |> Enum.reject(fn {amount, _, _, _} -> elem(Float.parse(amount), 0) == 0.0 end)
+    |> Enum.map(fn {amount, tax_rate, text, note} ->
       [
         date,
         beleg,
@@ -221,7 +235,7 @@ defmodule PretixMonkey do
         get_steuersatz(tax_rate),
         kostenstelle1,
         kostenstelle2,
-        "Bestellung #{order["code"]}"
+        note
       ]
     end)
   end
@@ -239,6 +253,14 @@ defmodule PretixMonkey do
     (Enum.max(confirmed_payment_dates, fn -> nil end) || order["payment_date"] ||
        String.slice(order["datetime"], 0, 10))
     |> Date.from_iso8601!()
+  end
+
+  # Cancellation fees created while the event's "tax on cancellation fees" setting was
+  # "none" carry no tax rule. With --storno-steuer the order export books them with the
+  # given rate instead.
+  defp untaxed_cancellation_fee?(fee) do
+    fee["fee_type"] == "cancellation" and is_nil(fee["tax_rule"]) and
+      elem(Float.parse(fee["tax_rate"] || "0"), 0) == 0.0
   end
 
   defp position_text(position, items_map) do
@@ -298,7 +320,8 @@ defmodule PretixMonkey do
           belegnr: :string,
           verrechnungskonto: :string,
           kontenrahmen: :string,
-          source: :string
+          source: :string,
+          storno_steuer: :string
         ],
         aliases: [
           o: :output,
@@ -310,7 +333,8 @@ defmodule PretixMonkey do
           B: :belegnr,
           V: :verrechnungskonto,
           K: :kontenrahmen,
-          S: :source
+          S: :source,
+          C: :storno_steuer
         ]
       )
 
@@ -333,6 +357,12 @@ defmodule PretixMonkey do
       |> Map.new()
 
     kontenrahmen = opts[:kontenrahmen] || @default_kontenrahmen
+    cancellation_tax_rate = opts[:storno_steuer]
+
+    if cancellation_tax_rate && tax_key(cancellation_tax_rate) == nil do
+      IO.puts(:stderr, "Error: Storno-Steuer must be 7 or 19")
+      System.halt(1)
+    end
 
     # Validate kontenrahmen
     if String.downcase(kontenrahmen) not in ["skr03", "skr04"] do
@@ -377,7 +407,8 @@ defmodule PretixMonkey do
             kostenstelle2,
             belegnr,
             verrechnungskonto,
-            kontenrahmen
+            kontenrahmen,
+            cancellation_tax_rate
           )
         )
       else
